@@ -51,9 +51,19 @@ DATASETS = {
 CREDENTIAL_HELP = """
 Kaggle credentials are required and were not found.
 
-  1. kaggle.com -> your avatar -> Settings -> API -> "Create New Token"
-  2. move the downloaded kaggle.json to ~/.kaggle/kaggle.json
-  3. chmod 600 ~/.kaggle/kaggle.json
+Kaggle offers two schemes on Settings -> API. Either works here.
+
+  Legacy API Credentials (simplest -- recommended)
+    1. click "Create Legacy API Key"; a kaggle.json downloads
+    2. mkdir -p ~/.kaggle && mv ~/Downloads/kaggle.json ~/.kaggle/kaggle.json
+    3. chmod 600 ~/.kaggle/kaggle.json
+    It is a file, so it persists across shells and background runs.
+
+  API Tokens (what Kaggle recommends)
+    1. give the token a name and click Generate; copy the token string
+    2. export KAGGLE_API_TOKEN=<token>
+    Add it to ~/.zshrc, or background runs started from another shell will
+    not see it.
 
 Both datasets are hosted on Kaggle; the Aalborg page for RainSnow redirects
 there too, so there is no auth-free mirror to fall back to.
@@ -61,8 +71,11 @@ there too, so there is no auth-free mirror to fall back to.
 
 
 def have_credentials() -> bool:
+    """Accept any scheme kagglehub 1.x understands, so either Kaggle flow works."""
     import os
 
+    if os.environ.get("KAGGLE_API_TOKEN"):
+        return True
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
         return True
     return (Path.home() / ".kaggle" / "kaggle.json").exists()
