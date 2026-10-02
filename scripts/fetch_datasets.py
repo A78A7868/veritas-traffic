@@ -48,6 +48,13 @@ DATASETS = {
     "rainsnow": "aalborguniversity/aau-rainsnow",
 }
 
+# AAU RainSnow ships two streams per sequence. cam1 is RGB, cam2 is thermal --
+# verified by chroma, not by assuming the numbering: cam1 measures 23.6 mean
+# channel separation, cam2 exactly 0.0. YOLOv11 is RGB-trained, so cam2 is
+# ignored. (A thermal arm would be a genuinely interesting extension, but it
+# would need a different detector and is out of scope.)
+RAINSNOW_RGB = "cam1.mkv"
+
 CREDENTIAL_HELP = """
 Kaggle credentials are required and were not found.
 
@@ -61,9 +68,12 @@ Kaggle offers two schemes on Settings -> API. Either works here.
 
   API Tokens (what Kaggle recommends)
     1. give the token a name and click Generate; copy the token string
-    2. export KAGGLE_API_TOKEN=<token>
-    Add it to ~/.zshrc, or background runs started from another shell will
-    not see it.
+    2. write it to a file, which survives across shells:
+         mkdir -p ~/.kaggle
+         echo <token> > ~/.kaggle/access_token
+         chmod 600 ~/.kaggle/access_token
+    Or export KAGGLE_API_TOKEN=<token>, but then add it to ~/.zshrc, or
+    background runs started from another shell will not see it.
 
 Both datasets are hosted on Kaggle; the Aalborg page for RainSnow redirects
 there too, so there is no auth-free mirror to fall back to.
@@ -71,14 +81,23 @@ there too, so there is no auth-free mirror to fall back to.
 
 
 def have_credentials() -> bool:
-    """Accept any scheme kagglehub 1.x understands, so either Kaggle flow works."""
+    """Accept any scheme kagglehub 1.x understands, so either Kaggle flow works.
+
+    The file paths are the ones kagglesdk.kaggle_env.get_access_token_from_env
+    probes, checked here so the script fails with setup instructions rather than
+    part-way through a multi-GB download.
+    """
     import os
 
     if os.environ.get("KAGGLE_API_TOKEN"):
         return True
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
         return True
-    return (Path.home() / ".kaggle" / "kaggle.json").exists()
+    kaggle_dir = Path.home() / ".kaggle"
+    return any(
+        (kaggle_dir / name).exists()
+        for name in ("kaggle.json", "access_token", "access_token.txt")
+    )
 
 
 def download(slug: str) -> Path:
@@ -125,6 +144,35 @@ def transcode(sequence: Path, target: Path, fps: float = 25.0, limit: int | None
     return True
 
 
+def stage_rainsnow(
+    root: Path, max_cameras: int, max_sequences_per_camera: int = 2
+) -> list[tuple[str, Path]]:
+    """Stage RGB clips from AAU RainSnow, one entry per (location, sequence).
+
+    The `camera_id` is the **location**, not the sequence. Ringvej-1, -2 and -3
+    are three recordings of one physical intersection, and calling them three
+    cameras would leak the same camera into both sides of a leave-one-camera-out
+    split -- precisely the inflation the holdout exists to prevent. There are 7
+    locations here, so 7 cameras, whatever the sequence count.
+    """
+    staged: list[tuple[str, Path]] = []
+    locations = sorted(
+        d for d in root.iterdir() if d.is_dir() and d.name.lower() != "aaurainsnow"
+    )
+    for location in locations[:max_cameras]:
+        sequences = sorted(d for d in location.iterdir() if d.is_dir())
+        for sequence in sequences[:max_sequences_per_camera]:
+            source = sequence / RAINSNOW_RGB
+            if not source.exists():
+                continue
+            target = CLIPS / f"rainsnow_{sequence.name.lower()}.mp4"
+            if not target.exists():
+                shutil.copy2(source, target)
+            staged.append((location.name.lower(), target))
+            print(f"staged  {target.relative_to(ROOT)}  camera={location.name.lower()}")
+    return staged
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--datasets", nargs="*", default=list(DATASETS), choices=list(DATASETS))
@@ -132,6 +180,9 @@ def main() -> None:
         "--max-cameras", type=int, default=6, help="Sequences to stage per dataset."
     )
     parser.add_argument("--max-frames", type=int, default=1500, help="Frames per staged clip.")
+    parser.add_argument(
+        "--sequences-per-camera", type=int, default=2, help="RainSnow clips per location."
+    )
     parser.add_argument("--keep-raw", action="store_true", help="Keep the unpacked download.")
     args = parser.parse_args()
 
@@ -143,6 +194,9 @@ def main() -> None:
 
     for name in args.datasets:
         root = download(DATASETS[name])
+        if name == "rainsnow":
+            manifest += stage_rainsnow(root, args.max_cameras, args.sequences_per_camera)
+            continue
         sequences = find_frame_sequences(root)
         print(f"{name}: {len(sequences)} sequences found, staging {args.max_cameras}")
         for sequence in sequences[: args.max_cameras]:
@@ -153,7 +207,17 @@ def main() -> None:
         if not args.keep_raw and STAGE.exists():
             shutil.rmtree(STAGE, ignore_errors=True)
 
-    print(f"\n{len(manifest)} clips staged in {CLIPS.relative_to(ROOT)}")
+    cameras = sorted({camera for camera, _ in manifest})
+    print(
+        f"\n{len(manifest)} clips staged from {len(cameras)} cameras "
+        f"in {CLIPS.relative_to(ROOT)}"
+    )
+    print(f"cameras: {', '.join(cameras)}")
+    manifest_path = CLIPS / "manifest.csv"
+    manifest_path.write_text(
+        "camera_id,clip\n" + "".join(f"{c},{p.name}\n" for c, p in sorted(manifest))
+    )
+    print(f"manifest: {manifest_path.relative_to(ROOT)}")
     print("next: scripts/scene_ruler.py to place a counting line on each")
 
 
