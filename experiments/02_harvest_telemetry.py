@@ -46,9 +46,15 @@ def window_counts(events, windows: list[tuple[int, int]]) -> Counter[int]:
     return counts
 
 
-def run_cell(scene: SceneConfig, clip: Path, cfg: RunConfig, spec: CorruptionSpec | None):
+def run_cell(
+    scene: SceneConfig,
+    clip: Path,
+    cfg: RunConfig,
+    spec: CorruptionSpec | None,
+    max_frames: int | None = None,
+):
     pipeline = Pipeline(scene, cfg, corruption=spec, collect_telemetry=True)
-    for _ in pipeline.run(clip):
+    for _ in pipeline.run(clip, max_frames=max_frames):
         pass
     rows = pipeline.telemetry.rows if pipeline.telemetry else []
     windows = [(int(r["window_start"]), int(r["window_end"])) for r in rows]
@@ -61,6 +67,9 @@ def main() -> None:
     parser.add_argument("--model", default="weights/yolo11n.pt")
     parser.add_argument("--tracker", default="bytetrack")
     parser.add_argument("--window-seconds", type=float, default=5.0)
+    parser.add_argument("--imgsz", type=int, default=640)
+    parser.add_argument("--conf", type=float, default=0.25)
+    parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--corruptions", nargs="*", default=None)
     parser.add_argument("--severities", nargs="*", type=int, default=list(SEVERITIES))
@@ -69,11 +78,17 @@ def main() -> None:
 
     scene = SceneConfig.load(args.scene)
     clip = scene.resolve_clip(args.scene.parent)
-    cfg = RunConfig(model=args.model, tracker=args.tracker, window_seconds=args.window_seconds)
+    cfg = RunConfig(
+        model=args.model,
+        tracker=args.tracker,
+        window_seconds=args.window_seconds,
+        imgsz=args.imgsz,
+        conf=args.conf,
+    )
     args.out.mkdir(parents=True, exist_ok=True)
 
     print(f"[1/{1 + len(grid(args.corruptions, tuple(args.severities)))}] clean", flush=True)
-    clean_rows, windows, clean_counts, _ = run_cell(scene, clip, cfg, None)
+    clean_rows, windows, clean_counts, _ = run_cell(scene, clip, cfg, None, args.max_frames)
     print(f"  {len(windows)} windows, {sum(clean_counts.values())} crossings", flush=True)
 
     out_rows: list[dict] = []
@@ -104,7 +119,7 @@ def main() -> None:
     cells = grid(args.corruptions, tuple(args.severities), seed=args.seed)
     for i, spec in enumerate(cells, 2):
         print(f"[{i}/{len(cells) + 1}] {spec.slug}", flush=True)
-        rows, _, counts, _ = run_cell(scene, clip, cfg, spec)
+        rows, _, counts, _ = run_cell(scene, clip, cfg, spec, args.max_frames)
         emit(rows, counts, spec.name, spec.severity)
 
     path = args.out / f"{scene.name}_telemetry.csv"

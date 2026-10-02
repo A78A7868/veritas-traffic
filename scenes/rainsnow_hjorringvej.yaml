@@ -1,0 +1,26 @@
+# AAU RainSnow -- real rain traffic surveillance, Aalborg.
+#
+# camera_id is the LOCATION. Several recordings exist per intersection, and
+# treating them as separate cameras would leak one camera into both sides of a
+# leave-one-camera-out split.
+#
+# The counting line is measured, not guessed: y is the median vertical centre of
+# 397 real detections sampled across the clip. An earlier pass placed lines by
+# eye from a ruler overlay and put them below the traffic, which produced
+# near-zero counts and no usable drift signal.
+#
+# Direction labels are the line's two senses and are deliberately neutral. These
+# are intersections where traffic turns, so an unverified "toward/away" would
+# claim more than has been checked. Auditor supervision uses the window total,
+# which does not depend on which sense is which.
+name: rainsnow_hjorringvej
+clip: ../data/clips/rainsnow_hjorringvej-1.mp4
+camera_id: hjorringvej
+conditions: [night, rain, real_weather, 640x480]
+line:
+  x1: 0
+  y1: 109
+  x2: 640
+  y2: 109
+  in_label: dir_a
+  out_label: dir_b

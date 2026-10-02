@@ -134,3 +134,124 @@ this sweep does not yet measure.
 - `urban_dense` has no hand-counted truth, so these are drift figures, not accuracies.
 - Corruptions are synthetic. The sim-to-real gap is unmeasured until real adverse-weather footage is added.
 - Only `yolo11n` and ByteTrack. Model size and tracker choice are unswept.
+
+
+---
+
+## Phase 3 — telemetry harvest
+
+**2026-10-02** · `yolo11n` · ByteTrack · 5 s windows · 24 features
+
+| scene | windows | \|drift\| mean | \|drift\| max | nonzero |
+|---|---|---|---|---|
+| urban_dense | 324 | 7.39 | 27 | 286 / 324 |
+| highway_sparse | 180 | 0.07 | 1 | — |
+
+Moving from clip-level to window-level labels removed the collapse regime that
+inflated Phase 2's headline: |drift| now tops out at 27 rather than 168, so the
+signal is no longer dominated by cells where the detector simply went blind.
+
+No NaNs, no constant columns, no dropped crossings — window counts sum exactly
+to the clip total.
+
+### Finding: the tracking family carries the signal, the image family does not
+
+Univariate Spearman against |drift| on `urban_dense` (324 windows):
+
+| family | n | mean \|ρ\| | max \|ρ\| |
+|---|---|---|---|
+| tracking | 17 | **0.426** | **0.672** (`det_per_frame`) |
+| image | 7 | 0.120 | 0.235 (`mean_luminance`) |
+
+Every one of the top 12 features is a tracking feature. Three image features are
+not significant at all: `laplacian_var` (p=0.73), `edge_density` (p=0.26),
+`colourfulness` (p=0.41).
+
+This was the question Phase 3 existed to answer, and the answer is negative for
+the half that was new.
+
+---
+
+## Phase 4 — the Auditor
+
+**2026-10-02** · `HistGradientBoostingRegressor`, absolute-error loss, quantile
+heads at 0.1/0.9 · leave-one-group-out · `urban_dense`, 324 windows
+
+### Leave-one-corruption-out
+
+Train on every degradation type but one, predict error under the type never
+seen. This is **not** camera transfer — see the limitation below — but it is a
+deployable question in its own right: does the Auditor generalise to a failure
+mode nobody anticipated?
+
+| features | ρ | MAE |
+|---|---|---|
+| **tracking (17)** | **+0.762** (p=1e-62) | **3.11** |
+| image (7) | +0.376 (p=2e-12) | 5.60 |
+| both (24) | +0.702 (p=2e-49) | 3.39 |
+| best single feature (`det_per_frame`) | −0.672 | — |
+
+**Adding the image family makes the model worse.** Tracking-only reaches ρ 0.762;
+combined drops to 0.702 and MAE rises from 3.11 to 3.39. Seven weak, correlated
+columns dilute seventeen strong ones. The honest conclusion is that the
+image-quality family does not earn its place, and the paper should report the
+tracking-only model as the system.
+
+The Auditor does beat the hand-picked single feature (0.762 vs 0.672), and
+unlike a bare correlation it emits a magnitude — MAE 3.11 vehicles per 5-second
+window — which is what an operator can actually act on.
+
+### Finding: fog is where it fails
+
+| held-out corruption | ρ | MAE |
+|---|---|---|
+| rain | +0.829 | 3.58 |
+| low_light | +0.819 | 4.17 |
+| jpeg_compression | +0.748 | 4.27 |
+| downscale | +0.747 | 2.34 |
+| gaussian_noise | +0.741 | 3.98 |
+| motion_blur | +0.706 | 3.56 |
+| **fog** | **+0.119** | 1.99 |
+
+Six of seven degradations transfer cleanly at ρ 0.70–0.83. Fog collapses to 0.119.
+
+This is the same anomaly Phase 2 found from the other direction: fog is the only
+corruption that drives **over**-counting (+42 at s5 on this clip) while tracker
+identities *fall*. Every other degradation suppresses detections and the count
+with them. An Auditor that has never seen fog has learned "degradation means
+fewer vehicles", and fog breaks that rule.
+
+The result is a precise statement of the method's limit: it generalises across
+degradations that share a failure direction, and fails on one that inverts it.
+That is more useful than an averaged number, and it is a concrete argument for
+the Traffic-C grid as an evaluation tool — a single mixed test set would have
+hidden it.
+
+### Limitation: this is one camera, and it is not the headline
+
+`--group camera` refuses to run on this data, by design:
+
+```
+only 1 camera group(s) present: ['overpass_b'].
+Leave-one-group-out needs at least 2. Harvest more before reporting.
+```
+
+`highway_sparse` is excluded on measured grounds (|drift| ≤ 1 — no dynamic range
+to learn from). So every number above is within-camera, and must be reported as
+generalisation across **degradation types**, never across viewpoints.
+
+### Why the real-weather cameras did not supply the holdout
+
+Five AAU RainSnow cameras were staged with lines placed at the measured median
+detection height rather than by eye. They still yield only 2–6 crossings per
+minute: these are quiet Danish intersections, and `hadsundvej`'s 79 tracks are
+largely a car park of stationary vehicles. Two further cameras were dropped
+outright — `hobrovej` (2 detections in 200 sampled frames at any model setting)
+and `egensevej` (90 detections all at y≈228, a static false positive rather than
+traffic).
+
+Per-window counts that small cannot carry count-drift supervision: with a clean
+count of 3, |drift| is bounded at 3, and most windows would be labelled 0. The
+constraint is traffic volume, not code.
+
+**What is needed is a second high-volume camera**, not more cameras of any kind.
