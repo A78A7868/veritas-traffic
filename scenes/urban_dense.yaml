@@ -1,0 +1,24 @@
+# Dusk urban expressway, congested, 1080p. Low contrast under the overpass
+# shadow and heavy mutual occlusion -- the hard end of the range, where the
+# source paper's accuracy collapses toward 66.67%.
+#
+# Geometry: the line spans both carriageways. The left (x ~200-900) is
+# free-flowing; the right (x ~1000-1700) is congested stop-and-go.
+#
+# No clip-level ground_truth block, deliberately. The model-independent slit
+# scan (scripts/ground_truth.py) is unreadable here: stop-and-go vehicles dwell
+# on the line for seconds and smear across lanes, so streaks merge. See
+# docs/GROUND_TRUTH.md. The scene is still fully usable for Auditor training,
+# which supervises on count drift under corruption and needs no labels; it is
+# excluded only from absolute-accuracy validation.
+name: urban_dense
+clip: ../data/clips/vehicles-2.mp4
+camera_id: overpass_b
+conditions: [dusk, congested, occlusion, 1080p]
+line:
+  x1: 0
+  y1: 810
+  x2: 1920
+  y2: 810
+  in_label: inbound
+  out_label: outbound

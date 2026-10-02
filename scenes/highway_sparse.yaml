@@ -1,0 +1,40 @@
+# Bright daylight dual carriageway from an overpass. Sparse traffic, 4K.
+# Both carriageways cross one horizontal line, so the line's two senses map onto
+# the two travel directions. This is the easy end of the difficulty range -- the
+# scene where the source paper would sit near its 95.83% figure.
+#
+# Direction labels are physical, not compass-based: "toward" is the near
+# carriageway approaching the camera, "away" is the far one receding. An earlier
+# version used northbound/southbound and had them inverted relative to the
+# line's own sense; physical labels are checkable against the slit scan, compass
+# labels are not.
+name: highway_sparse
+clip: ../data/clips/vehicles.mp4
+camera_id: overpass_a
+conditions: [daylight, clear, sparse, 4k]
+line:
+  x1: 0
+  y1: 1296
+  x2: 3840
+  y2: 1296
+  in_label: away     # far carriageway, receding from the camera
+  out_label: toward  # near carriageway, approaching the camera
+
+# Hand-counted from the model-independent slit scan at the counting line
+# (scripts/ground_truth.py), not from detector output. Counted 2026-10-02.
+ground_truth:
+  total: 9
+  per_class:
+    car: 7
+    truck: 2
+  per_direction:
+    toward: 6
+    away: 3
+  notes: >
+    Counted as streaks in outputs/ground_truth/highway_sparse_slit.png. Near
+    carriageway: two articulated trucks (crossing ~0-2.5s and ~16-19s) and four
+    cars (~0.5s, ~8s, ~14s, ~19.5s). Far carriageway: three cars (~0s, ~2.5s,
+    ~16s), all thin streaks consistent with higher relative speed. The two
+    vehicles crossing together at ~0-2s on the near carriageway -- a truck in the
+    left lane and a car in the right -- are the pair most likely to be merged by
+    a detector, and are counted here as two.
