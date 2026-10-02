@@ -21,6 +21,7 @@ from .config import RunConfig, SceneConfig
 from .corrupt import CorruptionSpec
 from .counting import CrossingEvent, VehicleCounter
 from .detect import Detector
+from .telemetry import TelemetryAccumulator
 from .track import TrackRegistry
 
 
@@ -88,6 +89,7 @@ class Pipeline:
         cfg: RunConfig,
         detector: Detector | None = None,
         corruption: CorruptionSpec | None = None,
+        collect_telemetry: bool = False,
     ):
         self.scene = scene
         self.cfg = cfg
@@ -106,6 +108,8 @@ class Pipeline:
             crossing_threshold=cfg.crossing_threshold,
             cooldown_frames=cfg.cooldown_frames,
         )
+        self.collect_telemetry = collect_telemetry
+        self.telemetry: TelemetryAccumulator | None = None
         self.summary = RunSummary(
             scene=scene.name,
             clip=str(scene.clip),
@@ -126,6 +130,15 @@ class Pipeline:
             raise RuntimeError(f"could not open video: {clip_path}")
 
         fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+        self.fps = fps
+        if self.collect_telemetry:
+            width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
+            height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+            self.telemetry = TelemetryAccumulator(
+                window_frames=max(1, round(self.cfg.window_seconds * fps)),
+                frame_area=width * height,
+                min_track_hits=self.cfg.min_track_hits,
+            )
         self.detector.reset()
         inference_total = 0.0
         frame_idx = 0
@@ -151,6 +164,8 @@ class Pipeline:
                     timestamp_s=timestamp_s,
                     frame_shape=frame.shape[:2],
                 )
+                if self.telemetry is not None:
+                    self.telemetry.update(frame, result.detections, hits, frame_idx)
                 inference_total += result.inference_ms
 
                 yield FrameOutput(
@@ -165,6 +180,9 @@ class Pipeline:
                 frame_idx += 1
         finally:
             capture.release()
+            if self.telemetry is not None and frame_idx:
+                # Close any partial trailing window so its frames are not lost.
+                self.telemetry.flush(frame_idx - 1)
             self.summary.frames = frame_idx
             self.summary.duration_s = frame_idx / fps if fps else 0.0
             self.summary.wall_time_s = time.perf_counter() - started
