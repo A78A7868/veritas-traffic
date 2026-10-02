@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# weights are fetched, never committed
+weights/
+*.pt
+*.onnx
+*.mlpackage/
+
+# media and derived artefacts
+data/clips/*
+!data/clips/.gitkeep
+data/traffic_c/
+outputs/
+paper/figures/*.pdf
+paper/*.aux
+paper/*.log
+
+# experiment products (regenerate with experiments/)
+experiments/artifacts/
+.DS_Store
+outputs/ground_truth/
