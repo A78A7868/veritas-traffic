@@ -66,13 +66,27 @@ def discover_sequences(max_pages: int = 60, page_size: int = 200) -> list[str]:
     return sorted(found)
 
 
-def fetch_file(remote: str) -> Path | None:
+def fetch_file(remote: str, tries: int = 5) -> Path | None:
+    """Fetch one file, retrying with backoff.
+
+    The API returns intermittent 404s on GetDataset under load -- rate limiting
+    wearing a misleading status code. A first run at 16 workers without retries
+    retrieved 3 frames out of 900 and reported "0 cameras"; the same requests
+    serially with backoff succeed 12 out of 12. The failure was transient all
+    along, and swallowing the exception hid that.
+    """
+    import time
+
     import kagglehub
 
-    try:
-        return Path(kagglehub.dataset_download(SLUG, path=remote))
-    except Exception:
-        return None
+    for attempt in range(tries):
+        try:
+            return Path(kagglehub.dataset_download(SLUG, path=remote))
+        except Exception:
+            if attempt == tries - 1:
+                return None
+            time.sleep(0.4 * (2**attempt))
+    return None
 
 
 def signature(path: Path) -> np.ndarray | None:
@@ -110,6 +124,7 @@ def build_clip(sequence: str, camera: str, frames: int, workers: int, fps: float
         print(f"have    {target.relative_to(ROOT)}")
         return True
     names = [f"{PREFIX}/{sequence}/img{i:05d}.jpg" for i in range(1, frames + 1)]
+    print(f"  pulling {len(names)} frames with {workers} workers", flush=True)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         paths = list(pool.map(fetch_file, names))
     paths = [p for p in paths if p and p.exists()]
@@ -139,7 +154,25 @@ def main() -> None:
     parser.add_argument("--frames", type=int, default=900, help="Frames per staged clip.")
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--max-pages", type=int, default=60)
+    parser.add_argument(
+        "--sequences", nargs="*", default=None,
+        help="Explicit sequence ids, one per camera. Skips discovery and grouping.",
+    )
     args = parser.parse_args()
+
+    if args.sequences:
+        staged = []
+        for i, sequence in enumerate(args.sequences, 1):
+            camera = f"detrac_cam{i:02d}"
+            print(f"fetching {sequence} as {camera}", flush=True)
+            if build_clip(sequence, camera, args.frames, args.workers):
+                staged.append((camera, sequence))
+        manifest = CLIPS / "manifest_uadetrac.csv"
+        manifest.write_text(
+            "camera_id,clip\n" + "".join(f"{c},uadetrac_{s.lower()}.mp4\n" for c, s in staged)
+        )
+        print(f"\n{len(staged)} clips from {len(staged)} cameras -> {manifest.relative_to(ROOT)}")
+        return
 
     sequences = discover_sequences(max_pages=args.max_pages)
     print(f"discovered {len(sequences)} sequences: {', '.join(sequences[:10])}")
