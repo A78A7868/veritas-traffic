@@ -16,6 +16,7 @@ from veritas.corrupt import CORRUPTIONS
 from veritas.telemetry import (
     FEATURE_NAMES,
     IMAGE_FEATURES,
+    LINE_FEATURES,
     TRACKING_FEATURES,
     TelemetryAccumulator,
     _max_iou,
@@ -40,8 +41,9 @@ def frame() -> np.ndarray:
 
 
 def test_feature_names_are_unique_and_split_cleanly():
-    assert len(FEATURE_NAMES) == len(set(FEATURE_NAMES)) == 24
+    assert len(FEATURE_NAMES) == len(set(FEATURE_NAMES)) == 28
     assert set(TRACKING_FEATURES).isdisjoint(IMAGE_FEATURES)
+    assert set(LINE_FEATURES).isdisjoint(TRACKING_FEATURES + IMAGE_FEATURES)
 
 
 def test_blur_reduces_sharpness(frame):
@@ -187,3 +189,37 @@ def test_empty_frames_do_not_produce_nans(frame):
     for row in acc.rows:
         assert all(np.isfinite(row[name]) for name in FEATURE_NAMES)
         assert row["track_count"] == 0
+
+
+def _box_at(bottom_y: float, tid: int = 1) -> sv.Detections:
+    return sv.Detections(
+        xyxy=np.array([[100.0, bottom_y - 20.0, 130.0, bottom_y]]),
+        confidence=np.array([0.9], dtype=np.float32),
+        class_id=np.array([2]),
+        tracker_id=np.array([tid]),
+    )
+
+
+def test_line_features_are_zero_without_a_line(frame):
+    acc = TelemetryAccumulator(window_frames=10, frame_area=240 * 320)
+    for i in range(10):
+        acc.update(frame, _box_at(120.0 + (-1) ** i * 2), np.array([9]), i)
+    assert all(acc.rows[0][name] == 0.0 for name in LINE_FEATURES)
+
+
+def test_jitter_on_the_line_raises_flips_and_jitter(frame):
+    """The fog over-count mechanism: an anchor oscillating across the line."""
+    from veritas.config import LineSpec
+
+    line = LineSpec(x1=0, y1=120, x2=320, y2=120)
+    jitter = TelemetryAccumulator(window_frames=10, frame_area=240 * 320, line=line)
+    steady = TelemetryAccumulator(window_frames=10, frame_area=240 * 320, line=line)
+    for i in range(10):
+        jitter.update(frame, _box_at(120.0 + (-1) ** i * 3), np.array([9]), i)
+        steady.update(frame, _box_at(60.0 + i), np.array([9]), i)
+    j, s = jitter.rows[0], steady.rows[0]
+    assert j["line_side_flips"] > 0.5
+    assert j["line_band_frac"] == 1.0
+    assert j["line_band_jitter"] > 0
+    assert s["line_side_flips"] == 0
+    assert s["line_band_frac"] == 0

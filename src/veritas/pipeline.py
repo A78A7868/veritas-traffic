@@ -138,6 +138,7 @@ class Pipeline:
                 window_frames=max(1, round(self.cfg.window_seconds * fps)),
                 frame_area=width * height,
                 min_track_hits=self.cfg.min_track_hits,
+                line=self.scene.line,
             )
         self.detector.reset()
         inference_total = 0.0

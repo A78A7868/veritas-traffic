@@ -13,11 +13,12 @@ import pytest
 from veritas.auditor import (
     FAMILIES,
     Auditor,
+    interval_coverage,
     leave_one_group_out,
     risk_coverage,
     select_features,
 )
-from veritas.telemetry import FEATURE_NAMES, IMAGE_FEATURES, TRACKING_FEATURES
+from veritas.telemetry import FEATURE_NAMES, IMAGE_FEATURES, LINE_FEATURES, TRACKING_FEATURES
 
 
 def synthetic(n=400, groups=4, seed=0):
@@ -36,8 +37,11 @@ def synthetic(n=400, groups=4, seed=0):
 
 
 def test_families_cover_the_vector():
-    assert set(FAMILIES) == {"tracking", "image", "both"}
-    assert select_features("both") == FEATURE_NAMES
+    assert set(FAMILIES) == {"tracking", "image", "line", "both", "tracking_line", "all"}
+    assert select_features("all") == FEATURE_NAMES
+    # "both" keeps its Phase 4 meaning so the 24-feature result stays reproducible.
+    assert select_features("both") == TRACKING_FEATURES + IMAGE_FEATURES
+    assert set(select_features("line")) == set(LINE_FEATURES)
     assert set(select_features("tracking")) == set(TRACKING_FEATURES)
     assert set(select_features("image")) == set(IMAGE_FEATURES)
     with pytest.raises(ValueError):
@@ -112,3 +116,58 @@ def test_risk_coverage_falls_when_prediction_is_informative():
     coverage, risk = risk_coverage(y, y)  # perfect ordering
     assert coverage[0] < coverage[-1]
     assert risk[0] < risk[-1]
+
+
+def signed_synthetic(n=400, groups=4, seed=0):
+    """Drift whose sign depends on one column: the fog problem in miniature."""
+    rng = np.random.default_rng(seed)
+    g = rng.integers(0, groups, n)
+    direction = rng.choice([-1.0, 1.0], n)
+    magnitude = rng.uniform(0, 3, n)
+    X = np.column_stack([direction, magnitude, rng.normal(size=(n, 4))])
+    y = direction * magnitude * 3 + rng.normal(0, 0.2, n)
+    return X, y, g
+
+
+def test_signed_model_recovers_direction():
+    X, y, _ = signed_synthetic()
+    pred = Auditor(signed=True).fit(X, y).predict(X)
+    big = np.abs(y) > 2
+    assert (np.sign(pred[big]) == np.sign(y[big])).mean() > 0.9
+
+
+def test_signed_abstain_keys_on_magnitude():
+    X, y, _ = signed_synthetic()
+    verdicts = Auditor(signed=True, abstain_threshold=4.0).fit(X, y).verdicts(X)
+    assert any(v.abstain and v.predicted_error < 0 for v in verdicts)
+    assert any(v.abstain and v.predicted_error > 0 for v in verdicts)
+    assert all(v.abstain == (v.magnitude > 4.0) for v in verdicts)
+
+
+def test_holdout_returns_an_interval_with_sane_coverage():
+    X, y, g = synthetic()
+    out = leave_one_group_out(X, y, g)
+    assert (out["lower"] <= out["predictions"]).all()
+    assert (out["predictions"] <= out["upper"]).all()
+    held_out = interval_coverage(y, out["lower"], out["upper"])
+    _, lo, hi = Auditor().fit(X, y).predict_interval(X)
+    in_sample = interval_coverage(y, lo, hi)
+    # In sample the 0.1-0.9 heads should cover roughly 80%. Out of group they
+    # cover less, because each held-out group carries an unseen offset -- which
+    # is exactly why coverage must be measured on held-out cameras.
+    assert 0.7 < in_sample <= 1.0
+    assert 0.0 <= held_out < in_sample
+
+
+def test_interval_coverage_counts_inside():
+    y = np.array([0.0, 1.0, 2.0, 3.0])
+    assert interval_coverage(y, np.full(4, 0.5), np.full(4, 2.5)) == 0.5
+
+
+def test_save_and_load_round_trip(tmp_path):
+    X, y, _ = synthetic()
+    auditor = Auditor(family="tracking").fit(X, y)
+    path = auditor.save(tmp_path / "auditor.joblib")
+    restored = Auditor.load(path)
+    assert np.allclose(restored.predict(X), auditor.predict(X))
+    assert restored.features == auditor.features

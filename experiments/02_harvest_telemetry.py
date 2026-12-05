@@ -15,6 +15,10 @@ Still no human labels anywhere. Corruption cannot change how many vehicles
 crossed during those frames, so every unit of drift is counting error the
 degradation introduced.
 
+With `--truth-xml` (UA-DETRAC scenes), each row also carries the annotated
+true crossings for its window, `count_true`, and the absolute counting error
+`error = count - count_true`. That is what turns drift into accuracy.
+
 Nothing derived from the count enters the feature vector. Predicting count error
 from the count would be circular, and Phase 2 already showed that in the
 collapse regime it degenerates into the same fact stated twice.
@@ -26,6 +30,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
+from veritas.annotations import parse_detrac_xml, true_crossings
 from veritas.config import RunConfig, SceneConfig
 from veritas.corrupt import SEVERITIES, CorruptionSpec, grid
 from veritas.export import write_table_csv
@@ -73,6 +78,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--corruptions", nargs="*", default=None)
     parser.add_argument("--severities", nargs="*", type=int, default=list(SEVERITIES))
+    parser.add_argument(
+        "--truth-xml", type=Path, default=None,
+        help="UA-DETRAC annotation XML for this clip; adds count_true and error columns.",
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "experiments" / "artifacts")
     args = parser.parse_args()
 
@@ -90,6 +99,16 @@ def main() -> None:
     print(f"[1/{1 + len(grid(args.corruptions, tuple(args.severities)))}] clean", flush=True)
     clean_rows, windows, clean_counts, _ = run_cell(scene, clip, cfg, None, args.max_frames)
     print(f"  {len(windows)} windows, {sum(clean_counts.values())} crossings", flush=True)
+
+    truth_counts = None
+    if args.truth_xml is not None:
+        seq = parse_detrac_xml(args.truth_xml, max_frames=args.max_frames)
+        truth_counts = window_counts(true_crossings(seq, scene.line), windows)
+        print(
+            f"  annotated truth: {sum(truth_counts.values())} crossings "
+            f"(counter: {sum(clean_counts.values())})",
+            flush=True,
+        )
 
     out_rows: list[dict] = []
 
@@ -113,6 +132,9 @@ def main() -> None:
                     "abs_drift": abs(counts.get(i, 0) - clean_counts.get(i, 0)),
                 }
             )
+            if truth_counts is not None:
+                out_rows[-1]["count_true"] = truth_counts.get(i, 0)
+                out_rows[-1]["error"] = counts.get(i, 0) - truth_counts.get(i, 0)
 
     emit(clean_rows, clean_counts, "clean", 0)
 
