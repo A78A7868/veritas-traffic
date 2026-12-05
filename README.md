@@ -54,10 +54,16 @@ python experiments/01_build_traffic_c.py scenes/highway_sparse.yaml
 |---|---|---|
 | 1 | Baseline `detect → track → count`, CLI, scene profiles, tests | **done** |
 | 2 | Ground truth + Traffic-C corruption suite | **done** |
-| 3 | Telemetry harvest | next |
-| 4 | The Auditor + cross-camera holdout | |
+| 3 | Telemetry harvest — 28 features per 5 s window (tracking, image, line-proximity) | **done** |
+| 4 | The Auditor — leave-one-corruption-out ρ 0.76, MAE 3.1 (tracking features, one camera) | **done, one camera** |
+| 4b | Cross-camera holdout on UA-DETRAC, with annotation-derived truth | in progress: code ready, harvest pending |
 | 5 | Selective counting, ablations | |
 | 6 | PySide6 desktop app, paper | |
+
+Headline so far: tracking telemetry predicts per-window count drift well across
+six of seven unseen degradation types; fog, the one that *over*-counts, does not
+transfer (ρ 0.12). Every Auditor number is still within one camera — see
+[`experiments/RESULTS.md`](experiments/RESULTS.md).
 
 ## Quickstart
 
@@ -68,12 +74,13 @@ python scripts/fetch_assets.py          # weights + sample clips; the only step 
 veritas run --scene scenes/highway_sparse.yaml --model weights/yolo11n.pt --save-video
 ```
 
-Results land in `outputs/<scene>/`: `events.csv` (one row per crossing — counts are re-derivable from it), `summary.json`, and the annotated MP4.
+Results land in `outputs/<scene>/`: `events.csv` (one row per crossing — counts are re-derivable from it), `summary.json`, and the annotated MP4. With `--auditor`, `audit.csv` adds one row per window: count, predicted error, 0.1–0.9 interval, and an abstain flag.
 
 ```bash
 veritas run --source clip.mp4 --line "0,810,1920,810"   # ad-hoc, no profile
 veritas eval scenes/urban_dense.yaml                    # scored against ground truth
-pytest                                                  # 22 tests, no model, no GPU
+veritas run --scene scenes/urban_dense.yaml --auditor experiments/artifacts/auditor.joblib
+pytest                                                  # 119 tests, no model, no GPU
 ```
 
 ## Baseline numbers

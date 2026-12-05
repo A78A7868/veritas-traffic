@@ -1,7 +1,9 @@
 """veritas CLI.
 
 Phase 1 exposes `run` (one clip, one config) and `eval` (scored against a
-scene's ground truth). Later phases add `corrupt`, `harvest`, `train-auditor`
+scene's ground truth). `run --auditor` adds the fourth stage: per-window
+predicted error, interval, and an abstain flag, written to `audit.csv` and
+rolled up into `summary.json`. Later phases add `corrupt`, `harvest`, `train-auditor`
 and `bench` as subcommands on this same app.
 """
 
@@ -63,6 +65,7 @@ def _execute(
     max_frames: int | None,
     corruption: str | None = None,
     seed: int = 0,
+    auditor_path: Path | None = None,
 ):
     """Shared by `run` and `eval` so both paths produce byte-identical counts."""
     import cv2
@@ -70,8 +73,13 @@ def _execute(
     from .pipeline import Pipeline
     from .render import Renderer
 
+    auditor = None
+    if auditor_path is not None:
+        from .auditor import Auditor
+
+        auditor = Auditor.load(auditor_path)
     spec = CorruptionSpec.parse(corruption, seed=seed) if corruption else None
-    pipeline = Pipeline(scene_cfg, cfg, corruption=spec)
+    pipeline = Pipeline(scene_cfg, cfg, corruption=spec, collect_telemetry=auditor is not None)
     console.print(
         f"[bold]{scene_cfg.name}[/] | {clip_path.name} | {cfg.model} | {cfg.tracker} "
         f"| device={pipeline.detector.device} | gate={cfg.min_track_hits} "
@@ -110,13 +118,62 @@ def _execute(
         writer.release()
 
     write_events_csv(pipeline.counter.events, run_dir / "events.csv")
-    write_json(pipeline.summary.as_dict(), run_dir / "summary.json")
+    summary = pipeline.summary.as_dict()
+    if auditor is not None:
+        summary["audit"] = _audit(pipeline, auditor, run_dir)
+        a = summary["audit"]
+        console.print(
+            f"audit: {a['windows']} windows, {a['abstained']} abstained, "
+            f"predicted |error| {a['predicted_abs_error_total']:.1f} vehicles "
+            f"-> {run_dir / 'audit.csv'}"
+        )
+    write_json(summary, run_dir / "summary.json")
     console.print(_count_table(scene_cfg.name, pipeline.counter.state, scene_cfg.line))
     console.print(
         f"fps={pipeline.summary.fps:.1f}  inference={pipeline.summary.mean_inference_ms:.1f}ms  "
         f"gated={pipeline.summary.gated_away}  -> {run_dir}"
     )
     return pipeline, run_dir
+
+
+def _audit(pipeline, auditor, run_dir: Path) -> dict:
+    """Score every telemetry window with the Auditor and write audit.csv."""
+    import numpy as np
+
+    from .export import write_table_csv
+
+    rows = pipeline.telemetry.rows if pipeline.telemetry else []
+    if not rows:
+        return {"windows": 0, "abstained": 0, "predicted_abs_error_total": 0.0}
+    X = np.array([[float(r[f]) for f in auditor.features] for r in rows], dtype=float)
+    verdicts = auditor.verdicts(X)
+    frames = [e.frame_idx for e in pipeline.counter.events]
+    table = []
+    for i, (row, v) in enumerate(zip(rows, verdicts, strict=True)):
+        start, end = int(row["window_start"]), int(row["window_end"])
+        table.append(
+            {
+                "window": i,
+                "window_start": start,
+                "window_end": end,
+                "count": sum(start <= f <= end for f in frames),
+                "predicted_error": round(v.predicted_error, 3),
+                "lower": round(v.lower, 3),
+                "upper": round(v.upper, 3),
+                "abstain": int(v.abstain),
+            }
+        )
+    write_table_csv(table, run_dir / "audit.csv")
+    retained = [t for t in table if not t["abstain"]]
+    return {
+        "auditor_family": auditor.family,
+        "signed": auditor.signed,
+        "abstain_threshold": auditor.abstain_threshold,
+        "windows": len(table),
+        "abstained": len(table) - len(retained),
+        "retained_count": sum(t["count"] for t in retained),
+        "predicted_abs_error_total": float(sum(v.magnitude for v in verdicts)),
+    }
 
 
 @app.command()
@@ -136,6 +193,9 @@ def run(
     seed: int = typer.Option(0, help="Corruption seed."),
     save_video: bool = typer.Option(False, help="Write an annotated MP4."),
     out_dir: Path = typer.Option(Path("outputs"), help="Where results land."),
+    auditor: Path = typer.Option(
+        None, help="Saved Auditor (03_train_auditor.py --save-model) to audit each window."
+    ),
 ) -> None:
     """Count vehicles in one clip."""
     scene_cfg, clip_path = _load_scene(scene, source, line)
@@ -148,7 +208,9 @@ def run(
         crossing_threshold=crossing_threshold,
         cooldown_frames=cooldown_frames,
     )
-    _execute(scene_cfg, clip_path, cfg, out_dir, save_video, max_frames, corrupt, seed)
+    _execute(
+        scene_cfg, clip_path, cfg, out_dir, save_video, max_frames, corrupt, seed, auditor
+    )
 
 
 @app.command("eval")

@@ -32,10 +32,14 @@ regime it would be the tautology Phase 2 had to discount.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 import supervision as sv
+
+if TYPE_CHECKING:
+    from .config import LineSpec
 
 # Feature names, in the order they appear in a row. Fixed so the matrix columns
 # stay stable across harvests.
@@ -69,7 +73,20 @@ IMAGE_FEATURES = [
     "frame_change",
 ]
 
-FEATURE_NAMES = TRACKING_FEATURES + IMAGE_FEATURES
+# Line-proximity family. Added after Phase 4 showed fog is the one corruption
+# the Auditor cannot transfer to: it is the only one that drives *over*-counting,
+# and it does so through box instability at the line itself, not through track
+# churn. These features look only at the band around the counting line, where
+# a jittering anchor turns into a spurious crossing. They need the line, so
+# they are zero when the accumulator is built without one.
+LINE_FEATURES = [
+    "line_band_frac",
+    "line_band_jitter",
+    "line_side_flips",
+    "line_band_short_frac",
+]
+
+FEATURE_NAMES = TRACKING_FEATURES + IMAGE_FEATURES + LINE_FEATURES
 
 
 def _safe(value: float) -> float:
@@ -160,6 +177,10 @@ class _WindowBuffer:
     hits: list[int] = field(default_factory=list)
     ious: list[float] = field(default_factory=list)
     image_rows: list[dict[str, float]] = field(default_factory=list)
+    band_dets: int = 0
+    band_short: int = 0
+    band_jitter: list[float] = field(default_factory=list)
+    side_flips: int = 0
 
 
 class TelemetryAccumulator:
@@ -176,6 +197,8 @@ class TelemetryAccumulator:
         frame_area: int,
         min_track_hits: int = 3,
         image_every: int = 5,
+        line: LineSpec | None = None,
+        band_frac: float = 0.05,
     ):
         self.window_frames = max(1, window_frames)
         self.frame_area = max(1, frame_area)
@@ -186,6 +209,9 @@ class TelemetryAccumulator:
         self._prev_xyxy: np.ndarray | None = None
         self._prev_grey: np.ndarray | None = None
         self._seen_tracks: set[int] = set()
+        self.line = line
+        self.band_frac = band_frac
+        self._last_dist: dict[int, float] = {}
 
     def update(
         self,
@@ -222,6 +248,9 @@ class TelemetryAccumulator:
         else:
             self._prev_xyxy = None
 
+        if self.line is not None and n and detections.tracker_id is not None:
+            self._update_line(detections, hits, frame.shape[:2])
+
         if frame_idx % self.image_every == 0:
             row = image_features(frame)
             grey = cv2.cvtColor(
@@ -234,6 +263,39 @@ class TelemetryAccumulator:
 
         if frame_idx - buf.start_frame + 1 >= self.window_frames:
             self.flush(frame_idx)
+
+    def _update_line(
+        self, detections: sv.Detections, hits: np.ndarray, shape: tuple[int, int]
+    ) -> None:
+        """Track anchors near the counting line.
+
+        Distance is the signed perpendicular distance of the bottom-centre anchor
+        to the line, normalised by frame height so the band means the same thing
+        at 540p and 4K.
+        """
+        buf = self._buffer
+        line = self.line
+        h = max(1, shape[0])
+        x1, y1, x2, y2 = float(line.x1), float(line.y1), float(line.x2), float(line.y2)
+        length = max(1e-6, float(np.hypot(x2 - x1, y2 - y1)))
+        ax = (detections.xyxy[:, 0] + detections.xyxy[:, 2]) / 2.0
+        ay = detections.xyxy[:, 3]
+        dist = ((x2 - x1) * (ay - y1) - (y2 - y1) * (ax - x1)) / length / h
+        in_band = np.abs(dist) < self.band_frac
+        buf.band_dets += int(in_band.sum())
+        buf.band_short += int((in_band & (hits < self.min_track_hits)).sum())
+        for i in range(len(detections)):
+            tid = detections.tracker_id[i]
+            if tid is None:
+                continue
+            tid = int(tid)
+            d = float(dist[i])
+            prev = self._last_dist.get(tid)
+            if prev is not None and in_band[i]:
+                buf.band_jitter.append(abs(d - prev))
+                if np.sign(d) != np.sign(prev) and d != 0 and prev != 0:
+                    buf.side_flips += 1
+            self._last_dist[tid] = d
 
     def flush(self, last_frame: int) -> None:
         """Close the current window and start a new one."""
@@ -277,6 +339,14 @@ class TelemetryAccumulator:
             "std_box_area": _safe(areas.std()) if areas.size else 0.0,
             "iou_coherence": _safe(ious.mean()) if ious.size else 0.0,
         }
+        jitter = np.asarray(buf.band_jitter, dtype=np.float32)
+        row["line_band_frac"] = _safe(buf.band_dets / buf.total_dets) if buf.total_dets else 0.0
+        row["line_band_jitter"] = _safe(jitter.mean()) if jitter.size else 0.0
+        frames = max(1, len(buf.det_counts))
+        row["line_side_flips"] = _safe(buf.side_flips / frames)
+        row["line_band_short_frac"] = (
+            _safe(buf.band_short / buf.band_dets) if buf.band_dets else 0.0
+        )
         for name in IMAGE_FEATURES:
             vals = [r[name] for r in buf.image_rows] or [0.0]
             row[name] = _safe(float(np.mean(vals)))
