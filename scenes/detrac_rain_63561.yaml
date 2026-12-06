@@ -1,0 +1,19 @@
+# UA-DETRAC MVI_63561 -- rainy, 960x540 at 25fps. Real-weather test set (M6).
+#
+# MVI_63554/61/62/63 are one site: the same elevated highway behind a noise
+# wall, filmed from slightly different positions. They share one camera_id so a
+# leave-one-camera-out split never puts this site on both sides.
+#
+# The line is the full-width horizontal y with the most annotated crossings in
+# a 20 px sweep over this sequence's own labels (scripts/detrac_truth.py).
+name: detrac_rain_63561
+clip: ../data/clips/uadetrac_mvi_63561.mp4
+camera_id: detrac_rain
+conditions: [rain, real_weather, highway, dense, 960x540]
+line:
+  x1: 0
+  y1: 220
+  x2: 960
+  y2: 220
+  in_label: dir_a
+  out_label: dir_b

@@ -255,3 +255,283 @@ count of 3, |drift| is bounded at 3, and most windows would be labelled 0. The
 constraint is traffic volume, not code.
 
 **What is needed is a second high-volume camera**, not more cameras of any kind.
+
+---
+
+## Phase 4b — cross-camera holdout on UA-DETRAC (M1–M5)
+
+**2026-12-06** · `yolo11n.pt` · ByteTrack · imgsz 640 · conf 0.25 · 5 s windows · cloud CPU (4 vCPU, no GPU) · torch 2.15.0 · ultralytics 8.4.227 · harvest seed 0
+
+Data: full UA-DETRAC train sequences, frames from the `detrac-v1` release (Kaggle
+`bratjay/ua-detrac-orig`), transcoded at 25 fps. Annotations from
+`DETRAC-Train-Annotations-XML`; only MVI_20011 and MVI_20032 were available for
+this run (the MVI_20035 / MVI_20061 XMLs were not yet uploaded).
+
+| scene | sequence | frames | windows | clean count | true crossings | accuracy |
+|---|---|---|---|---|---|---|
+| detrac_cam01 | MVI_20011 | 664 | 6 | 41 | 44 | 0.932 |
+| detrac_cam02 | MVI_20032 | 437 | 4 | 6 | 6 | 1.000 |
+| detrac_cam03 | MVI_20035 | 800 | 7 | 51 | — | — |
+| detrac_cam04 | MVI_20061 | 800 | 7 | 25 | — | — |
+
+### M1 — line validation
+
+- **cam01**: y=118 gives 44 true crossings, 7.3 per window (min 1, max 9). The sweep's
+  best line is y=120 (45), so the probe-frame line is already within one crossing of
+  optimal. Kept.
+- **cam02**: only 9 annotated targets in the whole sequence and 6 crossings at *any*
+  full-width line (1.5 per window). This is a volume limit, not a line problem — the
+  same failure as the RainSnow cameras. Kept in the harvest but it carries almost no
+  drift range (|drift| max 2).
+- **cam03 / cam04**: not validated (no XML yet). Their clean counts (51, 25) show
+  adequate volume.
+
+### M2 — harvest
+
+36 cells per camera (clean + 7 corruptions × 5 severities), 864 windows in all.
+|drift| mean / max: cam01 0.94 / 10, cam02 0.20 / 2, cam03 1.86 / 11, cam04 0.43 / 5.
+
+Total drift summed over severities, per corruption:
+
+| corruption | cam01 | cam02 | cam03 | cam04 |
+|---|---|---|---|---|
+| downscale | −12 | −1 | −64 | −4 |
+| fog | −5 | 0 | −15 | −5 |
+| gaussian_noise | −5 | −1 | −23 | −3 |
+| jpeg_compression | −11 | −2 | −42 | −6 |
+| low_light | −4 | −1 | −23 | −1 |
+| motion_blur | −85 | −12 | −151 | −48 |
+| rain | −68 | −12 | −98 | −42 |
+
+### Headline — leave-one-camera-out, signed drift (`--group camera --target drift`)
+
+| family | ρ | MAE | sign agreement (|y|≥2) | 0.1–0.9 coverage |
+|---|---|---|---|---|
+| tracking (17) | +0.394 | 0.90 | 0.95 | 0.70 |
+| image (7) | +0.397 | 0.91 | 0.84 | 0.71 |
+| line (4) | +0.161 | 1.31 | 0.71 | 0.57 |
+| **both (24)** | **+0.469** | **0.86** | **0.96** | 0.68 |
+| tracking_line (21) | +0.366 | 0.89 | 0.86 | 0.68 |
+| all (28) | +0.374 | 0.87 | 0.88 | 0.70 |
+
+Best single feature (`mean_box_area`) ρ +0.459. Per held-out camera (both): cam01
++0.525, cam02 +0.444, cam03 +0.539, cam04 +0.567. **This is the first
+cross-viewpoint number**: the Auditor transfers to all four unseen cameras at
+ρ 0.44–0.57, but only marginally beats the single best feature, and drift on these
+clips is small (mean |y| 0.94), so MAE is small partly because the target is.
+
+### M3 — fog re-test
+
+Fog does **not** over-count on UA-DETRAC. Its total drift is −5, 0, −15, −5: mild
+under-counting, concentrated at severity 5. The Phase 4 over-count mechanism
+(overpass_b, +42 at s5) does not reproduce at 960×540 on these viewpoints, so this
+data cannot confirm or refute that the signed model fixes it. Leave-one-corruption-out
+on DETRAC (tracking_line, best family): held-out fog ρ +0.321, MAE 0.38 — weaker than
+the other six (0.41–0.68), on the smallest drift range. The overpass_b clip, which is
+where fog over-counts, could not be fetched in this environment (media.roboflow.com
+blocked), so the direct re-test is still open.
+
+### M4 — absolute error against annotations (`--target error`, cam01 + cam02)
+
+- **Leave-one-corruption-out**: line features ρ +0.691, MAE 0.89, sign 0.96, coverage
+  0.77; tracking ρ +0.661, MAE 0.76, coverage 0.64. Held-out fog ρ +0.832.
+  Line-proximity features earn their place on true error, not just on drift.
+- **Leave-one-camera-out with only two cameras fails**: pooled ρ −0.46 and interval
+  coverage 0.13–0.28, although each held-out camera alone is positive (+0.35, +0.41).
+  The model's offset learned on one camera is wrong for the other — two cameras, one
+  of them nearly empty, cannot fit a viewpoint-independent error model. Needs the
+  cam03/cam04 annotations.
+- Interval coverage is under nominal everywhere (0.57–0.81 against 0.80): the
+  quantile intervals are too narrow when transferred.
+
+### M5 — selective counting and ablations
+
+Mean |drift| among retained windows as the abstain threshold tightens
+(camera holdout, signed drift):
+
+| family | 100 % kept | 80 % | 50 % | 20 % |
+|---|---|---|---|---|
+| tracking | 0.94 | 0.46 | 0.33 | 0.23 |
+| image | 0.94 | 0.40 | 0.29 | 0.38 |
+| line | 0.94 | 0.61 | 0.56 | 0.60 |
+| **both** | 0.94 | **0.34** | **0.21** | **0.22** |
+| all | 0.94 | 0.43 | 0.30 | 0.34 |
+
+Dropping the 20 % of windows the Auditor trusts least removes 64 % of the drift
+(0.94 → 0.34) on cameras it never saw. On true error (corruption holdout,
+cam01+02) the `all` family goes 1.27 → 0.75 at 80 % and 0.40 at 50 %. On the
+two-camera error holdout, abstention makes things *worse* (1.27 → 1.50), consistent
+with M4.
+
+Ablation: line features alone are the weakest family for camera transfer (ρ 0.16)
+but the strongest for corruption transfer on true error (ρ 0.69). Adding them to
+tracking+image (`all`) costs camera transfer (0.47 → 0.37). Model-size ablation
+(yolo11s) not run.
+
+### M6 — real weather
+
+Not run: the AAU RainSnow clips are only on Kaggle, which this environment cannot
+reach.
+
+Commands:
+
+```bash
+python scripts/detrac_truth.py scenes/detrac_cam01.yaml data/annotations/MVI_20011.xml \
+    --max-frames 664 --events outputs/detrac_cam01/clean/events.csv
+python experiments/02_harvest_telemetry.py scenes/detrac_cam01.yaml \
+    --truth-xml data/annotations/MVI_20011.xml --out "$PWD/experiments/artifacts"
+python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
+    --group camera --target drift
+python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2}_telemetry.csv \
+    --group corruption --target error
+```
+
+---
+
+## Phase 4b, continued — all four sunny cameras labelled, and real rain (M1, M4, M6)
+
+**2026-12-06** · same configuration as the entry above (`yolo11n.pt` · ByteTrack · imgsz 640 · conf 0.25 · gate 3 · hysteresis 3 · 5 s windows · cloud CPU · torch 2.15.0 · ultralytics 8.4.227)
+
+New data: MVI_20035 / MVI_20061 annotations (`detrac-v1`), and four rainy sequences
+MVI_63554 / 63561 / 63562 / 63563, frames and annotations (`detrac-v2`). cam03/cam04
+`count_true` / `error` columns were added to the existing harvests from the XMLs
+using the harvest's own window bounds; the same procedure reproduces cam01's
+harvested truth columns exactly.
+
+### M1 — remaining lines
+
+| scene | line y | true crossings | per window | best sweep y | counter | accuracy |
+|---|---|---|---|---|---|---|
+| detrac_cam03 | 108 | 54 | 7.7 | 160–240: 56 | 51 | 0.944 |
+| detrac_cam04 | 133 | 31 | 4.4 | 100: 35 | 25 | 0.806 |
+| detrac_rain_63554 | 240 | 121 | 10.1 | 240 | 46 | 0.380 |
+| detrac_rain_63561 | 220 | 157 | 14.3 | 220 | 65 | 0.414 |
+| detrac_rain_63562 | 200 | 107 | 10.7 | 200 | 41 | 0.383 |
+| detrac_rain_63563 | 220 | 136 | 11.3 | 220 | 45 | 0.331 |
+
+cam03/cam04 lines kept (within 4 crossings of the sweep optimum). The four rainy
+sequences are one site — the same elevated highway behind a noise wall, from
+slightly different positions — so they share `camera_id: detrac_rain`. Their lines
+are the sweep optimum on their own labels.
+
+**The counter loses about 62 % of vehicles in real rain** (197 of 521). It is not
+mainly the detector: on every 40th frame, YOLO recall at IoU 0.5 against the
+annotated boxes is 0.75–0.82 in rain against 0.86–0.95 on the sunny cameras. The
+loss is in tracking and crossing: fast, motion-blurred near-lane vehicles. On
+63561, dropping the confirmation gate and hysteresis to 1 raises the count from 65
+to 77 of 157; BoT-SORT gives 63. Neither closes the gap.
+
+### M4 — true error, leave-one-camera-out over four sunny cameras
+
+| family | ρ | MAE | sign (|y|≥2) | 0.1–0.9 coverage |
+|---|---|---|---|---|
+| **tracking (17)** | **+0.414** | **1.46** | 0.88 | 0.32 |
+| image (7) | +0.260 | 1.70 | 0.78 | 0.59 |
+| line (4) | +0.018 | 2.06 | 0.83 | 0.48 |
+| both (24) | +0.367 | 1.51 | 0.90 | 0.35 |
+| tracking_line (21) | +0.314 | 1.56 | 0.87 | 0.36 |
+| all (28) | +0.310 | 1.60 | 0.86 | 0.39 |
+
+Per held-out camera (tracking): cam01 +0.615, cam02 +0.218, cam03 +0.628, cam04
++0.512. With four cameras the error holdout recovers from the two-camera failure
+(ρ −0.46 → +0.41), and selective counting now helps: mean |error| 1.78 → 1.25 at
+80 % kept, 0.82 at 50 %. Two caveats: the single feature `mean_hits` (|ρ| 0.473,
+negative sign) beats every multivariate family on ranking, and the quantile
+intervals are far too narrow across cameras (coverage 0.32 against nominal 0.80).
+
+### M6 — real rain (`experiments/04_real_weather.py`)
+
+Trained on all 864 sunny windows (every Traffic-C cell, synthetic rain included),
+target = annotated error. Tested on the 45 clean windows of the four rainy
+sequences. Test error mean −7.20 per window; training error mean −1.36.
+
+| family | ρ | MAE | coverage | mean predicted | count corrected by prediction |
+|---|---|---|---|---|---|
+| tracking | +0.048 | 2.83 | 0.53 | −5.28 | 0.834 |
+| image | +0.209 | 5.63 | 0.18 | −1.57 | 0.513 |
+| line | +0.095 | 5.31 | 0.29 | −2.12 | 0.561 |
+| **both** | −0.114 | **2.46** | 0.47 | **−6.59** | **0.947** |
+| tracking_line | −0.133 | 3.03 | 0.29 | −5.11 | 0.820 |
+| all | −0.077 | 2.76 | 0.44 | −5.82 | 0.881 |
+
+Predicting zero error: MAE 7.20.
+
+Two answers, and they differ:
+
+- **Level — yes.** The Auditor recognises that real-rain windows are badly
+  under-counted, from telemetry alone, having never seen real rain. `both` predicts
+  −6.59 per window against a true −7.20; subtracting its prediction lifts total
+  counting accuracy on the rain site from 0.378 to 0.947, and its MAE is a third of
+  the trivial baseline's.
+- **Ranking — no.** Within the rain site, no family orders windows by error
+  (|ρ| ≤ 0.21, none significant at n = 45). It knows *that* the site is bad, not
+  *which* windows are worst. Intervals under-cover (0.47).
+
+Limits: one rainy site, 45 windows, and the error there is dominated by tracking of
+fast near-lane vehicles, which rain worsens but does not solely cause; the sunny
+cameras have no comparable near-lane geometry. Model-size ablation (yolo11s) still
+not run.
+
+```bash
+python experiments/02_harvest_telemetry.py scenes/detrac_rain_63554.yaml \
+    --truth-xml data/annotations/MVI_63554.xml --severities --out "$PWD/experiments/artifacts"
+python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
+    --group camera --target error
+python experiments/04_real_weather.py \
+    --train experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
+    --test experiments/artifacts/detrac_rain_*_telemetry.csv
+```
+
+---
+
+## Phase 5 — detector-size ablation: yolo11n vs yolo11s
+
+**2026-12-06** · as above, with `--model weights/yolo11s.pt` · cells: clean plus every corruption at severities 3 and 5 (15 per camera, 360 windows); rain site clean only. yolo11n numbers below are the same 15 cells cut from the full harvest, so both models see identical frames.
+
+### Counting
+
+| scene | truth | yolo11n | yolo11s |
+|---|---|---|---|
+| detrac_cam01 | 44 | 41 (0.932) | 42 (0.955) |
+| detrac_cam02 | 6 | 6 (1.000) | 6 (1.000) |
+| detrac_cam03 | 54 | 51 (0.944) | 50 (0.926) |
+| detrac_cam04 | 31 | 25 (0.806) | 25 (0.806) |
+| rain site (4 clips) | 521 | 197 (0.378) | 223 (0.428) |
+
+On clean sunny footage the larger detector changes nothing. In real rain it recovers
+26 more vehicles, but still misses 57 % — consistent with the loss being in
+tracking rather than detection.
+
+### Robustness to synthetic corruption (summed drift, four sunny cameras)
+
+| corruption | s3 n | s3 s | s5 n | s5 s |
+|---|---|---|---|---|
+| downscale | −6 | −9 | −46 | −43 |
+| fog | −2 | −2 | −20 | −9 |
+| gaussian_noise | −1 | −2 | −29 | −21 |
+| jpeg_compression | −1 | 0 | −49 | −38 |
+| low_light | +1 | −2 | −27 | −14 |
+| motion_blur | −51 | −11 | −120 | −98 |
+| rain | −2 | −1 | **−120** | **−6** |
+
+yolo11s nearly eliminates synthetic heavy rain (−120 → −6) and halves the damage
+from fog, low light and moderate blur. Mean |error| per window over these cells:
+2.16 → 1.58. Yet its real-rain accuracy rises only from 0.38 to 0.43: **Traffic-C
+rain is a poor proxy for real rain** on this site.
+
+### Effect on the Auditor (leave-one-camera-out, same 360 windows)
+
+| | yolo11n ρ / MAE / coverage | yolo11s ρ / MAE / coverage |
+|---|---|---|
+| error, tracking | +0.506 / 1.64 / 0.48 | +0.267 / 1.54 / 0.51 |
+| error, best family | +0.506 (tracking) | +0.313 (tracking_line) |
+| drift, tracking | +0.412 / 1.27 | +0.413 / 0.83 |
+| drift, both | +0.483 / 1.25 | +0.360 / 0.86 |
+| real rain, both: corrected accuracy | 0.898 | 0.950 |
+| real rain, both: coverage | 0.36 | 0.64 |
+
+A stronger detector leaves less error, and less of it is predictable: ranking falls
+(error ρ 0.51 → 0.31) while MAE falls with the target. On real rain the Auditor's
+level estimate holds up with either detector (corrected accuracy 0.90–0.95) and its
+intervals cover better with yolo11s (0.64), but window ranking is still absent
+(|ρ| ≤ 0.26, none significant).
