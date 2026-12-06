@@ -385,3 +385,99 @@ python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2,3,4
 python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2}_telemetry.csv \
     --group corruption --target error
 ```
+
+---
+
+## Phase 4b, continued — all four sunny cameras labelled, and real rain (M1, M4, M6)
+
+**2026-12-06** · same configuration as the entry above (`yolo11n.pt` · ByteTrack · imgsz 640 · conf 0.25 · gate 3 · hysteresis 3 · 5 s windows · cloud CPU · torch 2.15.0 · ultralytics 8.4.227)
+
+New data: MVI_20035 / MVI_20061 annotations (`detrac-v1`), and four rainy sequences
+MVI_63554 / 63561 / 63562 / 63563, frames and annotations (`detrac-v2`). cam03/cam04
+`count_true` / `error` columns were added to the existing harvests from the XMLs
+using the harvest's own window bounds; the same procedure reproduces cam01's
+harvested truth columns exactly.
+
+### M1 — remaining lines
+
+| scene | line y | true crossings | per window | best sweep y | counter | accuracy |
+|---|---|---|---|---|---|---|
+| detrac_cam03 | 108 | 54 | 7.7 | 160–240: 56 | 51 | 0.944 |
+| detrac_cam04 | 133 | 31 | 4.4 | 100: 35 | 25 | 0.806 |
+| detrac_rain_63554 | 240 | 121 | 10.1 | 240 | 46 | 0.380 |
+| detrac_rain_63561 | 220 | 157 | 14.3 | 220 | 65 | 0.414 |
+| detrac_rain_63562 | 200 | 107 | 10.7 | 200 | 41 | 0.383 |
+| detrac_rain_63563 | 220 | 136 | 11.3 | 220 | 45 | 0.331 |
+
+cam03/cam04 lines kept (within 4 crossings of the sweep optimum). The four rainy
+sequences are one site — the same elevated highway behind a noise wall, from
+slightly different positions — so they share `camera_id: detrac_rain`. Their lines
+are the sweep optimum on their own labels.
+
+**The counter loses about 62 % of vehicles in real rain** (197 of 521). It is not
+mainly the detector: on every 40th frame, YOLO recall at IoU 0.5 against the
+annotated boxes is 0.75–0.82 in rain against 0.86–0.95 on the sunny cameras. The
+loss is in tracking and crossing: fast, motion-blurred near-lane vehicles. On
+63561, dropping the confirmation gate and hysteresis to 1 raises the count from 65
+to 77 of 157; BoT-SORT gives 63. Neither closes the gap.
+
+### M4 — true error, leave-one-camera-out over four sunny cameras
+
+| family | ρ | MAE | sign (|y|≥2) | 0.1–0.9 coverage |
+|---|---|---|---|---|
+| **tracking (17)** | **+0.414** | **1.46** | 0.88 | 0.32 |
+| image (7) | +0.260 | 1.70 | 0.78 | 0.59 |
+| line (4) | +0.018 | 2.06 | 0.83 | 0.48 |
+| both (24) | +0.367 | 1.51 | 0.90 | 0.35 |
+| tracking_line (21) | +0.314 | 1.56 | 0.87 | 0.36 |
+| all (28) | +0.310 | 1.60 | 0.86 | 0.39 |
+
+Per held-out camera (tracking): cam01 +0.615, cam02 +0.218, cam03 +0.628, cam04
++0.512. With four cameras the error holdout recovers from the two-camera failure
+(ρ −0.46 → +0.41), and selective counting now helps: mean |error| 1.78 → 1.25 at
+80 % kept, 0.82 at 50 %. Two caveats: the single feature `mean_hits` (|ρ| 0.473,
+negative sign) beats every multivariate family on ranking, and the quantile
+intervals are far too narrow across cameras (coverage 0.32 against nominal 0.80).
+
+### M6 — real rain (`experiments/04_real_weather.py`)
+
+Trained on all 864 sunny windows (every Traffic-C cell, synthetic rain included),
+target = annotated error. Tested on the 45 clean windows of the four rainy
+sequences. Test error mean −7.20 per window; training error mean −1.36.
+
+| family | ρ | MAE | coverage | mean predicted | count corrected by prediction |
+|---|---|---|---|---|---|
+| tracking | +0.048 | 2.83 | 0.53 | −5.28 | 0.834 |
+| image | +0.209 | 5.63 | 0.18 | −1.57 | 0.513 |
+| line | +0.095 | 5.31 | 0.29 | −2.12 | 0.561 |
+| **both** | −0.114 | **2.46** | 0.47 | **−6.59** | **0.947** |
+| tracking_line | −0.133 | 3.03 | 0.29 | −5.11 | 0.820 |
+| all | −0.077 | 2.76 | 0.44 | −5.82 | 0.881 |
+
+Predicting zero error: MAE 7.20.
+
+Two answers, and they differ:
+
+- **Level — yes.** The Auditor recognises that real-rain windows are badly
+  under-counted, from telemetry alone, having never seen real rain. `both` predicts
+  −6.59 per window against a true −7.20; subtracting its prediction lifts total
+  counting accuracy on the rain site from 0.378 to 0.947, and its MAE is a third of
+  the trivial baseline's.
+- **Ranking — no.** Within the rain site, no family orders windows by error
+  (|ρ| ≤ 0.21, none significant at n = 45). It knows *that* the site is bad, not
+  *which* windows are worst. Intervals under-cover (0.47).
+
+Limits: one rainy site, 45 windows, and the error there is dominated by tracking of
+fast near-lane vehicles, which rain worsens but does not solely cause; the sunny
+cameras have no comparable near-lane geometry. Model-size ablation (yolo11s) still
+not run.
+
+```bash
+python experiments/02_harvest_telemetry.py scenes/detrac_rain_63554.yaml \
+    --truth-xml data/annotations/MVI_63554.xml --severities --out "$PWD/experiments/artifacts"
+python experiments/03_train_auditor.py experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
+    --group camera --target error
+python experiments/04_real_weather.py \
+    --train experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
+    --test experiments/artifacts/detrac_rain_*_telemetry.csv
+```
