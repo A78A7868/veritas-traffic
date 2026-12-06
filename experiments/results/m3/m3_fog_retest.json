@@ -1,0 +1,119 @@
+{
+  "telemetry": "experiments/results/m3/urban_dense_telemetry_m3.csv",
+  "n": 324,
+  "configs": [
+    {
+      "rho": -0.20784058172768816,
+      "p_value": 0.17068151330535924,
+      "mae": 2.370970445806535,
+      "sign_accuracy": 1.0,
+      "sign_n": 27,
+      "interval_coverage": 0.5333333333333333,
+      "n": 45,
+      "family": "tracking",
+      "target": "abs_drift",
+      "mean_pred_on_overcounts": 3.508285737828987,
+      "mean_true_on_overcounts": 3.3043478260869565
+    },
+    {
+      "rho": -0.07446549966878772,
+      "p_value": 0.6268616622858326,
+      "mae": 2.1234895609671707,
+      "sign_accuracy": 1.0,
+      "sign_n": 27,
+      "interval_coverage": 0.4666666666666667,
+      "n": 45,
+      "family": "tracking_line",
+      "target": "abs_drift",
+      "mean_pred_on_overcounts": 3.1022247745367197,
+      "mean_true_on_overcounts": 3.3043478260869565
+    },
+    {
+      "rho": -0.18802369580311523,
+      "p_value": 0.21613340337474693,
+      "mae": 4.248559510573687,
+      "sign_accuracy": 0.4444444444444444,
+      "sign_n": 27,
+      "interval_coverage": 0.3333333333333333,
+      "n": 45,
+      "family": "tracking",
+      "target": "drift",
+      "mean_pred_on_overcounts": -3.0709945647066292,
+      "mean_true_on_overcounts": 3.3043478260869565
+    },
+    {
+      "rho": 0.32423942362594754,
+      "p_value": 0.0297849315363439,
+      "mae": 2.7380561182725724,
+      "sign_accuracy": 0.6296296296296297,
+      "sign_n": 27,
+      "interval_coverage": 0.5777777777777777,
+      "n": 45,
+      "family": "line",
+      "target": "drift",
+      "mean_pred_on_overcounts": -0.72602851450376,
+      "mean_true_on_overcounts": 3.3043478260869565
+    },
+    {
+      "rho": -0.1590085283572388,
+      "p_value": 0.29680863869440627,
+      "mae": 3.362875724799163,
+      "sign_accuracy": 0.4444444444444444,
+      "sign_n": 27,
+      "interval_coverage": 0.3111111111111111,
+      "n": 45,
+      "family": "tracking_line",
+      "target": "drift",
+      "mean_pred_on_overcounts": -1.7513717590070863,
+      "mean_true_on_overcounts": 3.3043478260869565
+    },
+    {
+      "rho": -0.32241329420627707,
+      "p_value": 0.030772662076673257,
+      "mae": 3.190535102114432,
+      "sign_accuracy": 0.5555555555555556,
+      "sign_n": 27,
+      "interval_coverage": 0.37777777777777777,
+      "n": 45,
+      "family": "all",
+      "target": "drift",
+      "mean_pred_on_overcounts": -1.3085964525424958,
+      "mean_true_on_overcounts": 3.3043478260869565
+    }
+  ],
+  "fog_seen_control": [
+    {
+      "rho": -0.1552210006719962,
+      "p_value": 0.30861117370570273,
+      "mae": 2.8706967937421712,
+      "sign_accuracy": 0.6296296296296297,
+      "sign_n": 27,
+      "interval_coverage": 0.5111111111111111,
+      "n": 45,
+      "family": "tracking",
+      "target": "drift"
+    },
+    {
+      "rho": 0.2524116664522396,
+      "p_value": 0.09436873443132968,
+      "mae": 2.549093708052843,
+      "sign_accuracy": 0.5555555555555556,
+      "sign_n": 27,
+      "interval_coverage": 0.6666666666666666,
+      "n": 45,
+      "family": "line",
+      "target": "drift"
+    },
+    {
+      "rho": 0.3375634049472475,
+      "p_value": 0.02334498190585118,
+      "mae": 2.3141348211044126,
+      "sign_accuracy": 0.7407407407407407,
+      "sign_n": 27,
+      "interval_coverage": 0.4444444444444444,
+      "n": 45,
+      "family": "tracking_line",
+      "target": "drift"
+    }
+  ]
+}

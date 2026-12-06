@@ -331,6 +331,45 @@ the other six (0.41–0.68), on the smallest drift range. The overpass_b clip, w
 where fog over-counts, could not be fetched in this environment (media.roboflow.com
 blocked), so the direct re-test is still open.
 
+#### M3 re-test on overpass_b (2026-12-06, local M1, MPS)
+
+`yolo11n.pt` · ByteTrack · conf 0.25 · seed 0 · ultralytics 8.4.228, torch 2.15.0,
+scikit-learn 1.9.1 · `urban_dense` (vehicles-2.mp4, overpass_b), full 7×5 grid,
+324 windows, re-harvested with the line-proximity columns. Clean count is 194
+(Phase 2 had 168 on older ultralytics). Files: `experiments/results/m3/`; scored by
+`experiments/05_fog_retest.py`.
+
+The over-count reproduces: fog drift by severity −13, −11, 0, **+18, +36**. Of 45
+fog windows, 23 over-count and 18 under-count; across all 324 windows there are 53
+over-counts, 23 of them from fog.
+
+Leave-one-corruption-out, scored on the held-out fog fold only (sign: windows with
+|drift| ≥ 2, n=27; an unsigned model always says "+", so its sign score is the
+over-count share):
+
+| features | target | ρ | MAE | sign | 0.1–0.9 coverage |
+|---|---|---|---|---|---|
+| tracking (Phase 4, old harvest) | \|drift\| | +0.119 | 1.99 | — | — |
+| tracking (Phase 4 setup, this harvest) | \|drift\| | −0.208 | 2.37 | 1.00* | 0.53 |
+| tracking + line | \|drift\| | −0.074 | 2.12 | 1.00* | 0.47 |
+| tracking | signed drift | −0.188 | 4.25 | 0.44 | 0.33 |
+| line | signed drift | **+0.324** (p=0.03) | 2.74 | 0.63 | 0.58 |
+| **tracking + line (the M3 fix)** | signed drift | −0.159 | 3.36 | 0.44 | 0.31 |
+| all 28 | signed drift | −0.322 | 3.19 | 0.56 | 0.38 |
+
+**The fix does not work on unseen fog.** The signed tracking+line model predicts a
+mean drift of −1.75 on the fog windows that actually over-count by +3.30: it still
+says "fewer vehicles". With fog held out, only 30 over-count windows remain in
+training, so the signed head never learns the over-count direction. The other six
+corruptions are unaffected (tracking+line signed, held-out ρ 0.74–0.88).
+
+The line family alone is the only configuration with a positive, significant fog
+ranking (ρ +0.32), so it carries some of the signal. When fog is *seen* in training
+(leave-one-severity-out over all corruptions), tracking+line signed reaches fog
+ρ +0.34, sign 0.74, against tracking-only ρ −0.16, sign 0.63. Reading: the line
+features can describe the fog over-count once the model has examples of it, but no
+feature set lets the Auditor anticipate an error direction it has never seen.
+
 ### M4 — absolute error against annotations (`--target error`, cam01 + cam02)
 
 - **Leave-one-corruption-out**: line features ρ +0.691, MAE 0.89, sign 0.96, coverage
