@@ -84,6 +84,7 @@ def main() -> None:
     )
     parser.add_argument("--out", type=Path, default=ROOT / "experiments" / "artifacts")
     args = parser.parse_args()
+    args.out = args.out.resolve()
 
     scene = SceneConfig.load(args.scene)
     clip = scene.resolve_clip(args.scene.parent)
