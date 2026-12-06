@@ -26,3 +26,6 @@ experiments/artifacts/
 .DS_Store
 outputs/ground_truth/
 outputs/scene_ruler/
+
+# UA-DETRAC annotation XMLs: fetched from the detrac-v1 release, never committed
+data/annotations/
