@@ -481,3 +481,57 @@ python experiments/04_real_weather.py \
     --train experiments/artifacts/detrac_cam0{1,2,3,4}_telemetry.csv \
     --test experiments/artifacts/detrac_rain_*_telemetry.csv
 ```
+
+---
+
+## Phase 5 — detector-size ablation: yolo11n vs yolo11s
+
+**2026-12-06** · as above, with `--model weights/yolo11s.pt` · cells: clean plus every corruption at severities 3 and 5 (15 per camera, 360 windows); rain site clean only. yolo11n numbers below are the same 15 cells cut from the full harvest, so both models see identical frames.
+
+### Counting
+
+| scene | truth | yolo11n | yolo11s |
+|---|---|---|---|
+| detrac_cam01 | 44 | 41 (0.932) | 42 (0.955) |
+| detrac_cam02 | 6 | 6 (1.000) | 6 (1.000) |
+| detrac_cam03 | 54 | 51 (0.944) | 50 (0.926) |
+| detrac_cam04 | 31 | 25 (0.806) | 25 (0.806) |
+| rain site (4 clips) | 521 | 197 (0.378) | 223 (0.428) |
+
+On clean sunny footage the larger detector changes nothing. In real rain it recovers
+26 more vehicles, but still misses 57 % — consistent with the loss being in
+tracking rather than detection.
+
+### Robustness to synthetic corruption (summed drift, four sunny cameras)
+
+| corruption | s3 n | s3 s | s5 n | s5 s |
+|---|---|---|---|---|
+| downscale | −6 | −9 | −46 | −43 |
+| fog | −2 | −2 | −20 | −9 |
+| gaussian_noise | −1 | −2 | −29 | −21 |
+| jpeg_compression | −1 | 0 | −49 | −38 |
+| low_light | +1 | −2 | −27 | −14 |
+| motion_blur | −51 | −11 | −120 | −98 |
+| rain | −2 | −1 | **−120** | **−6** |
+
+yolo11s nearly eliminates synthetic heavy rain (−120 → −6) and halves the damage
+from fog, low light and moderate blur. Mean |error| per window over these cells:
+2.16 → 1.58. Yet its real-rain accuracy rises only from 0.38 to 0.43: **Traffic-C
+rain is a poor proxy for real rain** on this site.
+
+### Effect on the Auditor (leave-one-camera-out, same 360 windows)
+
+| | yolo11n ρ / MAE / coverage | yolo11s ρ / MAE / coverage |
+|---|---|---|
+| error, tracking | +0.506 / 1.64 / 0.48 | +0.267 / 1.54 / 0.51 |
+| error, best family | +0.506 (tracking) | +0.313 (tracking_line) |
+| drift, tracking | +0.412 / 1.27 | +0.413 / 0.83 |
+| drift, both | +0.483 / 1.25 | +0.360 / 0.86 |
+| real rain, both: corrected accuracy | 0.898 | 0.950 |
+| real rain, both: coverage | 0.36 | 0.64 |
+
+A stronger detector leaves less error, and less of it is predictable: ranking falls
+(error ρ 0.51 → 0.31) while MAE falls with the target. On real rain the Auditor's
+level estimate holds up with either detector (corrected accuracy 0.90–0.95) and its
+intervals cover better with yolo11s (0.64), but window ranking is still absent
+(|ρ| ≤ 0.26, none significant).
